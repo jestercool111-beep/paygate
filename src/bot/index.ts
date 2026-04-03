@@ -1,0 +1,63 @@
+import { PrismaClient } from '@prisma/client';
+import { Telegraf, Scenes, session } from 'telegraf';
+import { authMiddleware } from './middlewares/auth';
+import { rateLimitMiddleware } from './middlewares/rateLimit';
+import { createCardScene } from './scenes/createCard.scene';
+import { topupCardScene } from './scenes/topupCard.scene';
+import { AppContext } from './types';
+import startCommand from './commands/start';
+
+export function createBot(token: string, db: PrismaClient) {
+  const bot = new Telegraf<AppContext>(token);
+
+  bot.use(async (ctx, next) => {
+    ctx.db = db;
+    await next();
+  });
+
+  const stage = new Scenes.Stage<AppContext>([
+    createCardScene,
+    topupCardScene,
+  ]);
+
+  bot.use(session());
+  bot.use(stage.middleware());
+  bot.use(rateLimitMiddleware);
+  bot.use(authMiddleware);
+
+  bot.start(startCommand);
+  bot.command('newcard', (ctx) => ctx.scene.enter('createCard'));
+  bot.command('topup', (ctx) => ctx.scene.enter('topupCard'));
+
+  bot.action('menu:newcard', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.scene.enter('createCard');
+  });
+
+  bot.action('menu:deposit', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply('充值流程将在后续任务实现。');
+  });
+
+  bot.action('menu:mycards', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply('卡片列表将在后续任务实现。');
+  });
+
+  bot.action('menu:history', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply('交易记录将在后续任务实现。');
+  });
+
+  bot.action('menu:referral', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply('推荐系统将在后续任务实现。');
+  });
+
+  bot.action('menu:settings', async (ctx) => {
+    await ctx.answerCbQuery();
+    await ctx.reply('设置功能将在后续任务实现。');
+  });
+
+  return bot;
+}

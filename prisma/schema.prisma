@@ -1,0 +1,185 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                String            @id @default(uuid())
+  telegramId        BigInt            @unique
+  telegramUsername  String?
+  email             String?
+  kycStatus         KycStatus         @default(NONE)
+  referralCode      String            @unique @default(uuid())
+  referredBy        String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  wallet            Wallet?
+  cards             Card[]
+  transactions      Transaction[]
+  referralEarnings  ReferralEarning[]
+
+  @@index([telegramId])
+  @@index([referralCode])
+}
+
+enum KycStatus {
+  NONE
+  EMAIL_VERIFIED
+  ID_VERIFIED
+}
+
+model Wallet {
+  id                  String    @id @default(uuid())
+  userId              String    @unique
+  user                User      @relation(fields: [userId], references: [id])
+  balanceUsd          Decimal   @default(0) @db.Decimal(18, 6)
+  balanceUsdt         Decimal   @default(0) @db.Decimal(18, 6)
+  depositAddressTrc20 String?   @unique
+  depositAddressErc20 String?   @unique
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  deposits            Deposit[]
+}
+
+model Deposit {
+  id              String        @id @default(uuid())
+  walletId        String
+  wallet          Wallet        @relation(fields: [walletId], references: [id])
+  txHash          String        @unique
+  chain           Chain
+  amount          Decimal       @db.Decimal(18, 6)
+  fee             Decimal       @db.Decimal(18, 6)
+  status          DepositStatus @default(PENDING)
+  confirmations   Int           @default(0)
+  createdAt       DateTime      @default(now())
+  confirmedAt     DateTime?
+}
+
+enum Chain {
+  TRC20
+  ERC20
+  ARBITRUM
+}
+
+enum DepositStatus {
+  PENDING
+  CONFIRMING
+  CONFIRMED
+  FAILED
+}
+
+model Card {
+  id                  String        @id @default(uuid())
+  userId              String
+  user                User          @relation(fields: [userId], references: [id])
+  externalCardId      String        @unique
+  scenario            CardScenario
+  binNumber           String
+  last4               String
+  brand               CardBrand
+  status              CardStatus    @default(ACTIVE)
+  balanceUsd          Decimal       @default(0) @db.Decimal(18, 6)
+  spendLimitDaily     Decimal       @default(500) @db.Decimal(18, 2)
+  spendLimitPerTx     Decimal       @default(200) @db.Decimal(18, 2)
+  encryptedCardNumber String
+  encryptedCvv        String
+  expiryMonth         Int
+  expiryYear          Int
+  billingAddress      Json
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  transactions        Transaction[]
+
+  @@index([userId])
+  @@index([scenario])
+}
+
+enum CardScenario {
+  AI_TOOLS
+  CLOUD_SERVICES
+  AD_PLATFORMS
+  GENERAL
+}
+
+enum CardBrand {
+  VISA
+  MASTERCARD
+}
+
+enum CardStatus {
+  ACTIVE
+  FROZEN
+  CANCELLED
+}
+
+model Transaction {
+  id               String            @id @default(uuid())
+  cardId           String
+  card             Card              @relation(fields: [cardId], references: [id])
+  userId           String
+  user             User              @relation(fields: [userId], references: [id])
+  externalTxId     String?           @unique
+  type             TransactionType
+  amount           Decimal           @db.Decimal(18, 6)
+  currency         String            @default("USD")
+  merchantName     String?
+  merchantCategory String?
+  status           TransactionStatus @default(PENDING)
+  declineReason    String?
+  createdAt        DateTime          @default(now())
+  settledAt        DateTime?
+
+  @@index([cardId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+enum TransactionType {
+  AUTHORIZATION
+  SETTLEMENT
+  REFUND
+  CARD_TOPUP
+  CARD_WITHDRAW
+}
+
+enum TransactionStatus {
+  PENDING
+  APPROVED
+  DECLINED
+  SETTLED
+  REVERSED
+}
+
+model BinConfig {
+  id          String       @id @default(uuid())
+  binNumber   String
+  brand       CardBrand
+  scenario    CardScenario
+  isActive    Boolean      @default(true)
+  priority    Int          @default(0)
+  successRate Decimal?     @db.Decimal(5, 2)
+  notes       String?
+
+  @@unique([binNumber, scenario])
+  @@index([scenario, isActive])
+}
+
+model ReferralEarning {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+  referredUserId String
+  transactionId  String?
+  amount         Decimal  @db.Decimal(18, 6)
+  status         String   @default("pending")
+  createdAt      DateTime @default(now())
+
+  @@index([userId])
+}
