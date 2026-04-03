@@ -6,6 +6,7 @@ import { createCardScene } from './scenes/createCard.scene';
 import { topupCardScene } from './scenes/topupCard.scene';
 import { AppContext } from './types';
 import startCommand from './commands/start';
+import depositCommand, { handleDepositChainSelection } from './commands/deposit';
 
 export function createBot(token: string, db: PrismaClient) {
   const bot = new Telegraf<AppContext>(token);
@@ -26,6 +27,7 @@ export function createBot(token: string, db: PrismaClient) {
   bot.use(authMiddleware);
 
   bot.start(startCommand);
+  bot.command('deposit', depositCommand);
   bot.command('newcard', (ctx) => ctx.scene.enter('createCard'));
   bot.command('topup', (ctx) => ctx.scene.enter('topupCard'));
 
@@ -36,7 +38,12 @@ export function createBot(token: string, db: PrismaClient) {
 
   bot.action('menu:deposit', async (ctx) => {
     await ctx.answerCbQuery();
-    await ctx.reply('充值流程将在后续任务实现。');
+    await depositCommand(ctx);
+  });
+
+  bot.action(/^deposit:chain:(TRC20|ERC20|ARBITRUM)$/, async (ctx) => {
+    const chain = ctx.match[1] as 'TRC20' | 'ERC20' | 'ARBITRUM';
+    await handleDepositChainSelection(ctx, chain);
   });
 
   bot.action('menu:mycards', async (ctx) => {

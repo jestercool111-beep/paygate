@@ -9,7 +9,8 @@
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "prisma:generate": "prisma generate"
+    "prisma:generate": "prisma generate",
+    "worker:deposit": "tsx src/workers/depositMonitor.worker.ts"
   },
   "engines": {
     "node": ">=18"
