@@ -10,7 +10,8 @@
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
-    "worker:deposit": "tsx src/workers/depositMonitor.worker.ts"
+    "worker:deposit": "tsx src/workers/depositMonitor.worker.ts",
+    "simulate:deposit": "tsx scripts/simulate-deposit.ts"
   },
   "engines": {
     "node": ">=18"

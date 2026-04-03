@@ -8,6 +8,11 @@ function getRequired(name: string): string {
   return value;
 }
 
+function getOptional(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value ? value : undefined;
+}
+
 export const config = {
   app: {
     port: Number(process.env.PORT ?? 3000),
@@ -15,13 +20,13 @@ export const config = {
   },
   telegram: {
     botToken: getRequired('TELEGRAM_BOT_TOKEN'),
-    webhookUrl: process.env.TELEGRAM_WEBHOOK_URL,
-    webhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET,
+    webhookUrl: getOptional('TELEGRAM_WEBHOOK_URL'),
+    webhookSecret: getOptional('TELEGRAM_WEBHOOK_SECRET'),
   },
   cardIssuer: {
-    provider: process.env.CARD_ISSUER_PROVIDER ?? 'mock',
-    webhookSecret: process.env.CARD_ISSUER_WEBHOOK_SECRET,
-    webhookSignatureHeader: process.env.CARD_ISSUER_WEBHOOK_SIGNATURE_HEADER ?? 'x-card-issuer-signature',
+    provider: getOptional('CARD_ISSUER_PROVIDER') ?? 'mock',
+    webhookSecret: getOptional('CARD_ISSUER_WEBHOOK_SECRET'),
+    webhookSignatureHeader: getOptional('CARD_ISSUER_WEBHOOK_SIGNATURE_HEADER') ?? 'x-card-issuer-signature',
   },
   database: {
     url: getRequired('DATABASE_URL'),

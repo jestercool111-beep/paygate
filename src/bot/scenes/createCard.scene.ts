@@ -7,6 +7,10 @@ import { AppContext } from '../types';
 
 export const createCardScene = new Scenes.BaseScene<AppContext>('createCard');
 
+function getCallbackData(ctx: AppContext): string | undefined {
+  return ctx.callbackQuery && 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
+}
+
 function scenarioKeyboard() {
   return {
     inline_keyboard: [
@@ -28,35 +32,45 @@ createCardScene.enter(async (ctx) => {
 });
 
 createCardScene.action(/^create-card:scenario:(.+)$/, async (ctx) => {
-  const scenario = ctx.match[1] as CardScenario;
-  ctx.scene.session.selectedScenario = scenario;
+  await ctx.answerCbQuery('加载中...');
 
-  const details = SCENARIO_DETAILS[scenario];
-  const cardService = new CardService(ctx.db);
-  const selectedBin = await cardService.selectBinForScenario(scenario);
-  const walletBalance = Number(ctx.user.wallet?.balanceUsd?.toString() ?? 0).toFixed(2);
+  try {
+    const scenario = ctx.match[1] as CardScenario;
+    ctx.scene.session.selectedScenario = scenario;
 
-  await ctx.answerCbQuery();
-  await ctx.editMessageText(
-    [
-      details.title,
-      `• BIN 段: ${selectedBin.binNumber} (${selectedBin.brand})`,
-      `• 已测试平台: ${details.supportedPlatforms}`,
-      `• 首次授权成功率: ${details.successRate}`,
-      `• 开卡费: $${config.business.cardCreationFeeUsd.toFixed(2)}`,
-      `• 支持 MCC: ${SCENARIO_MCC_WHITELIST[scenario].join(', ') || '无限制'}`,
-      '',
-      `您的钱包余额: $${walletBalance}`,
-    ].join('\n'),
-    {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: `✅ 确认开卡 $${config.business.cardCreationFeeUsd.toFixed(2)}`, callback_data: 'create-card:confirm' }],
-          [{ text: '⬅️ 返回选择', callback_data: 'create-card:back' }],
-        ],
+    const details = SCENARIO_DETAILS[scenario];
+    const cardService = new CardService(ctx.db);
+    const selectedBin = await cardService.selectBinForScenario(scenario);
+    const walletBalance = Number(ctx.user.wallet?.balanceUsd?.toString() ?? 0).toFixed(2);
+
+    await ctx.editMessageText(
+      [
+        details.title,
+        `• BIN 段: ${selectedBin.binNumber} (${selectedBin.brand})`,
+        `• 已测试平台: ${details.supportedPlatforms}`,
+        `• 首次授权成功率: ${details.successRate}`,
+        `• 开卡费: $${config.business.cardCreationFeeUsd.toFixed(2)}`,
+        `• 支持 MCC: ${SCENARIO_MCC_WHITELIST[scenario].join(', ') || '无限制'}`,
+        '',
+        `您的钱包余额: $${walletBalance}`,
+      ].join('\n'),
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: `✅ 确认开卡 $${config.business.cardCreationFeeUsd.toFixed(2)}`, callback_data: 'create-card:confirm' }],
+            [{ text: '⬅️ 返回选择', callback_data: 'create-card:back' }],
+          ],
+        },
       },
-    },
-  );
+    );
+  } catch (error) {
+    console.error('Create card scenario selection failed', {
+      error,
+      fromId: ctx.from?.id,
+      callbackData: getCallbackData(ctx),
+    });
+    await ctx.reply('卡片用途加载失败，请重试一次。');
+  }
 });
 
 createCardScene.action('create-card:back', async (ctx) => {
@@ -68,67 +82,76 @@ createCardScene.action('create-card:back', async (ctx) => {
 });
 
 createCardScene.action('create-card:confirm', async (ctx) => {
-  await ctx.answerCbQuery();
+  await ctx.answerCbQuery('处理中...');
 
-  const scenario = ctx.scene.session.selectedScenario;
-  if (!scenario) {
-    await ctx.reply('未找到已选择的卡片场景，请重新发起开卡。');
-    await ctx.scene.leave();
-    return;
-  }
+  try {
+    const scenario = ctx.scene.session.selectedScenario;
+    if (!scenario) {
+      await ctx.reply('未找到已选择的卡片场景，请重新发起开卡。');
+      await ctx.scene.leave();
+      return;
+    }
 
-  const walletBalance = Number(ctx.user.wallet?.balanceUsd?.toString() ?? 0);
-  if (walletBalance < config.business.cardCreationFeeUsd) {
-    await ctx.reply(`余额不足，当前开卡费为 $${config.business.cardCreationFeeUsd.toFixed(2)}。`);
-    await ctx.scene.leave();
-    return;
-  }
+    const walletBalance = Number(ctx.user.wallet?.balanceUsd?.toString() ?? 0);
+    if (walletBalance < config.business.cardCreationFeeUsd) {
+      await ctx.reply(`余额不足，当前开卡费为 $${config.business.cardCreationFeeUsd.toFixed(2)}。`);
+      await ctx.scene.leave();
+      return;
+    }
 
-  const cardService = new CardService(ctx.db);
-  const card = await cardService.createCardForUser(ctx.user.id, scenario);
+    const cardService = new CardService(ctx.db);
+    const card = await cardService.createCardForUser(ctx.user.id, scenario);
 
-  await ctx.db.wallet.update({
-    where: { userId: ctx.user.id },
-    data: {
-      balanceUsd: { decrement: config.business.cardCreationFeeUsd },
-    },
-  });
-
-  const maskedNumber = `${card.binNumber} **** **** ${card.last4}`;
-  const address = card.billingAddress as {
-    line1: string;
-    city: string;
-    state: string;
-    postalCode: string;
-    country: string;
-  };
-
-  await ctx.editMessageText(
-    [
-      `✅ ${SCENARIO_DETAILS[scenario].title}创建成功！`,
-      '',
-      `卡号: ${maskedNumber}`,
-      `有效期: ${String(card.expiryMonth).padStart(2, '0')}/${card.expiryYear}`,
-      'CVV: ***',
-      '完整卡信息查看与自动删除将在后续任务补齐。',
-      '',
-      '账单地址:',
-      `${address.line1}, ${address.city}, ${address.state} ${address.postalCode}, ${address.country}`,
-      '',
-      `卡内余额: $${Number(card.balanceUsd.toString()).toFixed(2)}`,
-    ].join('\n'),
-    {
-      reply_markup: {
-        inline_keyboard: [
-          [{ text: '💰 立即充值', callback_data: 'menu:deposit' }],
-          [{ text: '📋 返回主菜单', callback_data: 'create-card:done' }],
-        ],
+    await ctx.db.wallet.update({
+      where: { userId: ctx.user.id },
+      data: {
+        balanceUsd: { decrement: config.business.cardCreationFeeUsd },
       },
-    },
-  );
+    });
 
-  ctx.scene.session.selectedScenario = undefined;
-  await ctx.scene.leave();
+    const maskedNumber = `${card.binNumber} **** **** ${card.last4}`;
+    const address = card.billingAddress as {
+      line1: string;
+      city: string;
+      state: string;
+      postalCode: string;
+      country: string;
+    };
+
+    await ctx.editMessageText(
+      [
+        `✅ ${SCENARIO_DETAILS[scenario].title}创建成功！`,
+        '',
+        `卡号: ${maskedNumber}`,
+        `有效期: ${String(card.expiryMonth).padStart(2, '0')}/${card.expiryYear}`,
+        'CVV: ***',
+        '完整卡信息查看与自动删除将在后续任务补齐。',
+        '',
+        '账单地址:',
+        `${address.line1}, ${address.city}, ${address.state} ${address.postalCode}, ${address.country}`,
+        '',
+        `卡内余额: $${Number(card.balanceUsd.toString()).toFixed(2)}`,
+      ].join('\n'),
+      {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '💰 立即充值', callback_data: 'menu:deposit' }],
+            [{ text: '📋 返回主菜单', callback_data: 'create-card:done' }],
+          ],
+        },
+      },
+    );
+
+    ctx.scene.session.selectedScenario = undefined;
+    await ctx.scene.leave();
+  } catch (error) {
+    console.error('Create card confirmation failed', {
+      error,
+      fromId: ctx.from?.id,
+      callbackData: getCallbackData(ctx),
+    });
+    await ctx.reply('开卡失败，请稍后重试。');
+  }
 });
 
 createCardScene.action('create-card:cancel', async (ctx) => {

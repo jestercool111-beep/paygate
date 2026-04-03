@@ -10,6 +10,11 @@ import {
   TransactionWebhookPayload,
 } from './services/transaction.service';
 
+type PollingCapableBot = {
+  startPolling: (allowedUpdates?: unknown[]) => Promise<void>;
+  botInfo?: unknown;
+};
+
 async function bootstrap() {
   const db = new PrismaClient();
   const bot = createBot(config.telegram.botToken, db);
@@ -53,18 +58,108 @@ async function bootstrap() {
     });
   });
 
-  await app.listen({
+  const address = await app.listen({
     host: config.app.host,
     port: config.app.port,
   });
 
-  if (config.telegram.webhookUrl) {
-    await bot.telegram.setWebhook(config.telegram.webhookUrl, {
-      secret_token: config.telegram.webhookSecret,
-    });
-  } else {
-    app.log.warn('TELEGRAM_WEBHOOK_URL is not configured; webhook registration skipped.');
+  try {
+    if (config.telegram.webhookUrl) {
+      app.log.info({
+        mode: 'webhook',
+        httpAddress: address,
+        webhookUrl: config.telegram.webhookUrl,
+        webhookSecretConfigured: Boolean(config.telegram.webhookSecret),
+      }, 'Initializing Telegram bot in webhook mode');
+
+      await bot.telegram.setWebhook(config.telegram.webhookUrl, {
+        secret_token: config.telegram.webhookSecret,
+      });
+
+      app.log.info({
+        mode: 'webhook',
+        httpAddress: address,
+        webhookUrl: config.telegram.webhookUrl,
+        webhookSecretConfigured: Boolean(config.telegram.webhookSecret),
+      }, 'Telegram bot startup complete');
+    } else {
+      app.log.warn({
+        mode: 'polling',
+        httpAddress: address,
+        webhookUrlConfigured: false,
+        webhookSecretConfigured: Boolean(config.telegram.webhookSecret),
+      }, 'Initializing Telegram bot in long polling mode because TELEGRAM_WEBHOOK_URL is empty');
+
+      app.log.info({
+        mode: 'polling',
+      }, 'Polling init step 1/4: checking Telegram API connectivity with getMe');
+
+      const botInfo = await bot.telegram.getMe();
+      const pollingBot = bot as unknown as PollingCapableBot;
+      pollingBot.botInfo = botInfo;
+
+      app.log.info({
+        mode: 'polling',
+        botUsername: botInfo.username,
+        botId: botInfo.id,
+      }, 'Polling init step 2/4: Telegram API connectivity confirmed');
+
+      app.log.info({
+        mode: 'polling',
+      }, 'Polling init step 3/4: checking existing webhook status');
+
+      const webhookInfo = await bot.telegram.getWebhookInfo();
+
+      if (webhookInfo.url) {
+        app.log.warn({
+          mode: 'polling',
+          webhookUrl: webhookInfo.url,
+        }, 'Existing Telegram webhook detected; deleting it before starting polling');
+
+        await bot.telegram.deleteWebhook({ drop_pending_updates: false });
+      }
+
+      void pollingBot.startPolling([]).catch((error: unknown) => {
+        app.log.error({
+          error,
+          mode: 'polling',
+          httpAddress: address,
+        }, 'Polling runtime failed after startPolling');
+      });
+
+      app.log.info({
+        mode: 'polling',
+      }, 'Polling init step 4/4: startPolling started');
+
+      app.log.warn({
+        mode: 'polling',
+        httpAddress: address,
+        webhookUrlConfigured: false,
+        webhookSecretConfigured: Boolean(config.telegram.webhookSecret),
+      }, 'Telegram bot startup complete; using long polling because TELEGRAM_WEBHOOK_URL is empty');
+    }
+  } catch (error) {
+    app.log.error({
+      error,
+      mode: config.telegram.webhookUrl ? 'webhook' : 'polling',
+      httpAddress: address,
+      webhookUrlConfigured: Boolean(config.telegram.webhookUrl),
+    }, 'Telegram bot startup failed while contacting the Telegram API');
+    throw error;
   }
+
+  const shutdown = async () => {
+    try {
+      bot.stop();
+      await app.close();
+      await db.$disconnect();
+    } finally {
+      process.exit(0);
+    }
+  };
+
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
 }
 
 bootstrap().catch((error) => {

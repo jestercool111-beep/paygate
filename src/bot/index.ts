@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { Agent as HttpsAgent } from 'node:https';
 import { Telegraf, Scenes, session } from 'telegraf';
 import { authMiddleware } from './middlewares/auth';
 import { rateLimitMiddleware } from './middlewares/rateLimit';
@@ -9,7 +10,23 @@ import startCommand from './commands/start';
 import depositCommand, { handleDepositChainSelection } from './commands/deposit';
 
 export function createBot(token: string, db: PrismaClient) {
-  const bot = new Telegraf<AppContext>(token);
+  const bot = new Telegraf<AppContext>(token, {
+    telegram: {
+      agent: new HttpsAgent({ family: 4 }),
+    },
+  });
+
+  bot.catch((error, ctx) => {
+    const callbackData =
+      ctx.callbackQuery && 'data' in ctx.callbackQuery ? ctx.callbackQuery.data : undefined;
+
+    console.error('Telegram bot error', {
+      error,
+      updateType: ctx.updateType,
+      callbackData,
+      fromId: ctx.from?.id,
+    });
+  });
 
   bot.use(async (ctx, next) => {
     ctx.db = db;
@@ -22,9 +39,9 @@ export function createBot(token: string, db: PrismaClient) {
   ]);
 
   bot.use(session());
-  bot.use(stage.middleware());
-  bot.use(rateLimitMiddleware);
   bot.use(authMiddleware);
+  bot.use(rateLimitMiddleware);
+  bot.use(stage.middleware());
 
   bot.start(startCommand);
   bot.command('deposit', depositCommand);
